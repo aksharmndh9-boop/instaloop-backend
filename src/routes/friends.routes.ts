@@ -7,6 +7,7 @@ import {
   getFriendsList,
   connectViaSecretInvite,
   autoConnectOnDownload,
+  removeFriend,
 } from '../controllers/friends.controller';
 
 const router = Router();
@@ -25,6 +26,10 @@ router.post('/respond', respondToFriendRequest);
 
 // Get accepted real friends list
 router.get('/list', getFriendsList);
+
+// Remove / Unfriend (Bilateral deletion from both users' friends lists)
+router.post('/remove', removeFriend);
+router.delete('/remove', removeFriend);
 
 // Connect via Secret Invite Link (Instant mutual connection)
 router.post('/secret-invite-connect', connectViaSecretInvite);

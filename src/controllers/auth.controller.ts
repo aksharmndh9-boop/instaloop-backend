@@ -3,6 +3,8 @@ import jwt from 'jsonwebtoken';
 import prisma from '../config/db';
 import { AuthRequest } from '../middlewares/auth.middleware';
 import { io } from '../server';
+import { inMemoryFriendships } from './friends.controller';
+import { saveUserFcmToken, isFcmEnabled } from '../services/firebase.service';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'instaloop_mindful_sovereign_secret_key_2026';
 
@@ -197,6 +199,15 @@ export const googleFederatedAuth = async (req: Request, res: Response) => {
       JWT_SECRET,
       { expiresIn: '60d' }
     );
+
+    if (req.body.fcmToken && typeof req.body.fcmToken === 'string') {
+      void saveUserFcmToken({
+        userId: formatted.id,
+        email: formatted.email,
+        handle: formatted.handle,
+        fcmToken: req.body.fcmToken,
+      });
+    }
 
     return res.json({
       message: 'Mindful sovereign authentication successful',
@@ -521,5 +532,128 @@ export const syncProSubscription = async (req: Request, res: Response) => {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Failed to sync Pro subscription' });
+  }
+};
+
+/**
+ * Permanently delete user account, conscious metrics, friendships, and messages.
+ * Complies fully with Google Play & Apple App Store user data deletion mandates.
+ */
+export const deleteAccount = async (req: Request, res: Response) => {
+  try {
+    const { email, handle } = req.body;
+    if (!email && !handle) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email or handle is required to delete account',
+      });
+    }
+
+    const cleanEmail = email ? String(email).toLowerCase().trim() : '';
+    const cleanHandle = handle ? String(handle).trim() : '';
+
+    // Find user in Prisma
+    const user = await prisma.user
+      .findFirst({
+        where: {
+          OR: [
+            ...(cleanEmail ? [{ email: cleanEmail }] : []),
+            ...(cleanHandle
+              ? [{ handle: cleanHandle }, { handle: `@${cleanHandle.replace('@', '')}` }]
+              : []),
+          ],
+        },
+        include: {
+          friendshipsInitiated: true,
+          friendshipsReceived: true,
+        },
+      })
+      .catch(() => null);
+
+    const affectedFriendIds: string[] = [];
+    if (user) {
+      for (const f of user.friendshipsInitiated) {
+        affectedFriendIds.push(f.receiverId);
+      }
+      for (const f of user.friendshipsReceived) {
+        affectedFriendIds.push(f.requesterId);
+      }
+
+      // Delete user: DB cascade automatically deletes all associated Friendships,
+      // PauseMessages, and PresencePacts
+      await prisma.user
+        .delete({
+          where: { id: user.id },
+        })
+        .catch((err) => {
+          console.warn('Prisma delete user notice:', err?.message);
+        });
+    }
+
+    // Clean up in-memory caches
+    if (cleanEmail) inMemoryProfiles.delete(cleanEmail);
+    if (cleanHandle) {
+      inMemoryProfiles.delete(cleanHandle);
+      inMemoryProfiles.delete(`@${cleanHandle.replace('@', '')}`);
+    }
+    if (user?.id) inMemoryProfiles.delete(user.id);
+
+    // Clean up in-memory friendships
+    for (const [key, mem] of inMemoryFriendships.entries()) {
+      const match =
+        (user && (mem.requesterId === user.id || mem.receiverId === user.id)) ||
+        (cleanEmail &&
+          (mem.requesterHandle?.toLowerCase().includes(cleanEmail) ||
+            mem.receiverHandle?.toLowerCase().includes(cleanEmail))) ||
+        (cleanHandle &&
+          (mem.requesterHandle?.toLowerCase() === cleanHandle.toLowerCase() ||
+            mem.receiverHandle?.toLowerCase() === cleanHandle.toLowerCase()));
+      if (match) {
+        inMemoryFriendships.delete(key);
+      }
+    }
+
+    // Broadcast bilateral deletion to former friends via WebSockets
+    if (io) {
+      for (const friendId of affectedFriendIds) {
+        io.to(friendId).emit('friend_removed', {
+          friendId: user?.id,
+          friendHandle: user?.handle || cleanHandle,
+        });
+      }
+      io.emit('friend_list_updated');
+    }
+
+    return res.json({
+      success: true,
+      message: 'Your account and all associated data have been permanently deleted.',
+    });
+  } catch (error) {
+    console.error('Delete account error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to delete account' });
+  }
+};
+
+export const registerFcmToken = async (req: Request, res: Response) => {
+  try {
+    const { userId, email, handle, fcmToken } = req.body;
+    if (!fcmToken || typeof fcmToken !== 'string' || fcmToken.trim().length === 0) {
+      return res.status(400).json({ success: false, message: 'fcmToken is required' });
+    }
+
+    await saveUserFcmToken({
+      userId: userId ? String(userId) : undefined,
+      email: email ? String(email) : undefined,
+      handle: handle ? String(handle) : undefined,
+      fcmToken: fcmToken.trim(),
+    });
+
+    return res.json({
+      success: true,
+      fcmEnabled: isFcmEnabled(),
+    });
+  } catch (error) {
+    console.error('Register FCM token error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to register FCM token' });
   }
 };

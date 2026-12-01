@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../middlewares/auth.middleware';
 import prisma from '../config/db';
 import { io } from '../server';
+import { sendPushNotification } from '../services/firebase.service';
 
 // Initial gentle welcome pause for new mindful journey (no lady photo fallback)
 const INITIAL_MOCK_MESSAGES = [
@@ -451,6 +452,29 @@ export const sendPause = async (req: AuthRequest, res: Response) => {
           io.to(room).emit('new_pause_received', newPause);
         }
       }
+    }
+
+    // 4. Send instant FCM push notification for human-to-human pauses
+    if (!isAiMsg(newPause) && validReceiverId !== 'all' && validReceiverId !== validSenderId) {
+      void sendPushNotification({
+        target: {
+          userId: receiverUser?.id || receiverId,
+          email: receiverUser?.email || receiverEmail,
+          handle: receiverUser?.handle || receiverHandle,
+        },
+        title: `💌 Pause from ${senderName}`,
+        body: `${newPause.title}: ${newPause.note}`,
+        data: {
+          type: 'inbox_pause',
+          messageId: String(newPause.id),
+          senderName: String(senderName),
+          senderHandle: String(newPause.senderHandle || ''),
+          title: String(newPause.title),
+          note: String(newPause.note),
+          durationSeconds: String(newPause.durationSeconds),
+          openTab: 'inbox',
+        },
+      });
     }
 
     return res.status(201).json(newPause);

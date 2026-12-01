@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import prisma from '../config/db';
 import { io } from '../server';
+import { sendPushNotification } from '../services/firebase.service';
 
 // Resilient in-memory fallback cache for friendships
 interface InMemoryFriendship {
@@ -17,7 +18,7 @@ interface InMemoryFriendship {
   createdAt: string;
 }
 
-const inMemoryFriendships = new Map<string, InMemoryFriendship>();
+export const inMemoryFriendships = new Map<string, InMemoryFriendship>();
 
 async function findUserByEmailOrHandle(identifier: string) {
   if (!identifier) return null;
@@ -174,6 +175,13 @@ export const sendFriendRequest = async (req: Request, res: Response) => {
             io.emit('friend_request_accepted');
           }
 
+          void sendPushNotification({
+            target: { userId: targetUser.id, email: targetUser.email, handle: targetUser.handle },
+            title: '✨ Mindful Circle Connected',
+            body: `${requester.name} (${requester.handle}) accepted your invite!`,
+            data: { type: 'friend_accepted', openTab: 'friends' },
+          });
+
           return res.json({
             success: true,
             accepted: true,
@@ -224,6 +232,20 @@ export const sendFriendRequest = async (req: Request, res: Response) => {
       io.to(targetUser.id).emit('friend_request_received', payload);
       io.emit('friend_request_received', payload);
     }
+
+    // Send instant FCM push notification
+    void sendPushNotification({
+      target: { userId: targetUser.id, email: targetUser.email, handle: targetUser.handle },
+      title: '🤝 New Mindful Friend Request',
+      body: `${requester.name} (${requester.handle}) wants to connect with you.`,
+      data: {
+        type: 'friend_request',
+        requestId: String(friendshipId),
+        requesterName: String(requester.name),
+        requesterHandle: String(requester.handle),
+        openTab: 'friends',
+      },
+    });
 
     return res.status(201).json({
       success: true,
@@ -348,6 +370,27 @@ export const respondToFriendRequest = async (req: Request, res: Response) => {
           });
         }
         io.emit('friend_request_accepted');
+      }
+
+      if (friendship) {
+        void sendPushNotification({
+          target: {
+            userId: friendship.requester.id,
+            email: friendship.requester.email,
+            handle: friendship.requester.handle,
+          },
+          title: '✨ Friend Request Accepted',
+          body: `${friendship.receiver.name} (${friendship.receiver.handle}) is now in your Mindful Circle!`,
+          data: { type: 'friend_accepted', openTab: 'friends' },
+        });
+      } else if (inMemoryFriendships.has(requestId)) {
+        const mem = inMemoryFriendships.get(requestId)!;
+        void sendPushNotification({
+          target: { userId: mem.requesterId, handle: mem.requesterHandle },
+          title: '✨ Friend Request Accepted',
+          body: `${mem.receiverName} (${mem.receiverHandle}) is now in your Mindful Circle!`,
+          data: { type: 'friend_accepted', openTab: 'friends' },
+        });
       }
 
       let acceptedFriendPayload: any = undefined;
@@ -700,6 +743,13 @@ export const connectViaSecretInvite = async (req: Request, res: Response) => {
       });
       io.emit('friend_request_accepted');
     }
+
+    void sendPushNotification({
+      target: { userId: inviter.id, email: inviter.email, handle: inviter.handle },
+      title: '✨ Invite Link Accepted',
+      body: `${user.name} (${user.handle}) joined your Mindful Circle!`,
+      data: { type: 'friend_accepted', openTab: 'friends' },
+    });
 
     let cleanInviterAvatar = inviter.avatarUrl || '';
     if (cleanInviterAvatar.includes('photo-1534528741775')) cleanInviterAvatar = '';
@@ -1176,5 +1226,85 @@ export const serveInvitePage = async (req: Request, res: Response) => {
     return res.send(html);
   } catch (error) {
     return res.status(500).send('Error loading invite page');
+  }
+};
+
+// 9. Remove / Unfriend (Bilateral deletion from both users' friends lists)
+export const removeFriend = async (req: Request, res: Response) => {
+  try {
+    const { userEmail, userHandle, friendId, friendHandle } = req.body;
+
+    if ((!userEmail && !userHandle) || (!friendId && !friendHandle)) {
+      return res.status(400).json({
+        success: false,
+        message: 'User identification and friend identification are required',
+      });
+    }
+
+    const user = await findUserByEmailOrHandle(userEmail || userHandle);
+    const friend = await findUserByEmailOrHandle(friendHandle || friendId);
+
+    if (user && friend) {
+      // 1. Delete friendship in Prisma database
+      await prisma.friendship
+        .deleteMany({
+          where: {
+            OR: [
+              { requesterId: user.id, receiverId: friend.id },
+              { requesterId: friend.id, receiverId: user.id },
+            ],
+          },
+        })
+        .catch(() => null);
+
+      // 2. Delete from in-memory cache
+      for (const [key, mem] of inMemoryFriendships.entries()) {
+        const matches =
+          (mem.requesterId === user.id && mem.receiverId === friend.id) ||
+          (mem.requesterId === friend.id && mem.receiverId === user.id) ||
+          (mem.requesterHandle?.toLowerCase() === user.handle.toLowerCase() &&
+            mem.receiverHandle?.toLowerCase() === friend.handle.toLowerCase()) ||
+          (mem.requesterHandle?.toLowerCase() === friend.handle.toLowerCase() &&
+            mem.receiverHandle?.toLowerCase() === user.handle.toLowerCase());
+        if (matches) {
+          inMemoryFriendships.delete(key);
+        }
+      }
+
+      // 3. Emit real-time Socket.IO notification to both users
+      if (io) {
+        io.to(user.id).emit('friend_removed', {
+          friendId: friend.id,
+          friendHandle: friend.handle,
+        });
+        io.to(friend.id).emit('friend_removed', {
+          friendId: user.id,
+          friendHandle: user.handle,
+        });
+        io.emit('friend_list_updated');
+      }
+    } else {
+      // Fallback in-memory removal
+      for (const [key, mem] of inMemoryFriendships.entries()) {
+        const uH = (userHandle || userEmail || '').toLowerCase().replace('@', '');
+        const fH = (friendHandle || friendId || '').toLowerCase().replace('@', '');
+        const reqH = (mem.requesterHandle || '').toLowerCase().replace('@', '');
+        const recH = (mem.receiverHandle || '').toLowerCase().replace('@', '');
+
+        if ((reqH === uH && recH === fH) || (reqH === fH && recH === uH)) {
+          inMemoryFriendships.delete(key);
+        }
+      }
+      if (io) {
+        io.emit('friend_list_updated');
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: 'Friend removed successfully from both accounts.',
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to remove friend' });
   }
 };
