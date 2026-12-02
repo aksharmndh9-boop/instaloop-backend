@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import prisma from '../config/db';
 import { io } from '../server';
 import { sendPushNotification } from '../services/firebase.service';
+import { inMemoryProfiles } from './auth.controller';
 
 // Resilient in-memory fallback cache for friendships
 interface InMemoryFriendship {
@@ -39,7 +40,17 @@ async function findUserByEmailOrHandle(identifier: string) {
     })
     .catch(() => null);
 
-  return user;
+  if (user) return user;
+
+  // Fallback to in-memory profiles cache during cold-starts / transient DB hiccups
+  const cached =
+    inMemoryProfiles.get(clean) ||
+    inMemoryProfiles.get(handleWithAt) ||
+    inMemoryProfiles.get(handleWithoutAt) ||
+    inMemoryProfiles.get(identifier.trim());
+  if (cached) return cached;
+
+  return null;
 }
 
 // 1. Search if a user handle exists on Instaloop

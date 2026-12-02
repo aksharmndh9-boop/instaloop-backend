@@ -9,7 +9,7 @@ import { saveUserFcmToken, isFcmEnabled } from '../services/firebase.service';
 const JWT_SECRET = process.env.JWT_SECRET || 'instaloop_mindful_sovereign_secret_key_2026';
 
 // Resilient In-Memory Profile Cache to guarantee 100% uptime even during database spin-ups
-const inMemoryProfiles = new Map<string, any>();
+export const inMemoryProfiles = new Map<string, any>();
 
 const DEFAULT_AVATAR = '';
 
@@ -148,8 +148,15 @@ export const googleFederatedAuth = async (req: Request, res: Response) => {
         user.avatarUrl = avatarUrl.trim();
       }
 
-      if (name && name.trim().length > 0) updateData.name = name.trim();
-      if (handle && handle.trim().length > 0) updateData.handle = handle.trim();
+      // Preserve saved Soul Name and frozen Sanctuary Handle across logins!
+      // Only fill them if the stored DB profile is missing them.
+      if ((!user.name || user.name.trim().length === 0) && name && name.trim().length > 0) {
+        updateData.name = name.trim();
+      }
+      if ((!user.handle || user.handle.trim().length === 0) && handle && handle.trim().length > 0) {
+        const cleanH = handle.trim();
+        updateData.handle = cleanH.startsWith('@') ? cleanH : `@${cleanH}`;
+      }
 
       if (user.lastActiveDate && user.lastActiveDate !== todayDate) {
         // It's a new day!
@@ -182,7 +189,7 @@ export const googleFederatedAuth = async (req: Request, res: Response) => {
       }
     }
 
-    const formatted = formatUserProfile(user || {
+    const formatted = formatUserProfile(user || inMemoryProfiles.get(userEmail) || {
       id: userEmail.split('@')[0],
       email: userEmail,
       name: userName,
@@ -192,6 +199,7 @@ export const googleFederatedAuth = async (req: Request, res: Response) => {
 
     inMemoryProfiles.set(userEmail, formatted);
     inMemoryProfiles.set(formatted.handle, formatted);
+    inMemoryProfiles.set(formatted.handle.toLowerCase(), formatted);
     inMemoryProfiles.set(formatted.id, formatted);
 
     const token = jwt.sign(
@@ -378,8 +386,21 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
       email,
     };
 
-    if (name !== undefined && name !== null) updatedData.name = name;
-    if (handle !== undefined && handle !== null) updatedData.handle = handle;
+    const existingHandle =
+      existing?.handle && typeof existing.handle === 'string' && existing.handle.trim().length > 0
+        ? existing.handle.trim()
+        : '';
+
+    if (name !== undefined && name !== null && String(name).trim().length > 0) {
+      updatedData.name = String(name).trim();
+    }
+    // Sanctuary Handle is unique and frozen once created; never allow changing an existing handle
+    if (!existingHandle && handle !== undefined && handle !== null && String(handle).trim().length > 0) {
+      const cleanH = String(handle).trim();
+      updatedData.handle = cleanH.startsWith('@') ? cleanH : `@${cleanH}`;
+    } else if (existingHandle) {
+      updatedData.handle = existingHandle;
+    }
     if (avatarUrl !== undefined && avatarUrl !== null && avatarUrl.trim().length > 0) {
       updatedData.avatarUrl = avatarUrl.trim();
     }
@@ -409,60 +430,98 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
     if (bonsaiStage !== undefined) updatedData.bonsaiStage = bonsaiStage;
     updatedData.updatedAt = new Date().toISOString();
 
-    const formatted = formatUserProfile(updatedData);
+    const provisionalFormatted = formatUserProfile(updatedData);
 
-    // Save to in-memory map
-    inMemoryProfiles.set(email, formatted);
-    inMemoryProfiles.set(formatted.handle, formatted);
-    if (formatted.id) inMemoryProfiles.set(formatted.id, formatted);
-
-    // Upsert to Prisma DB non-blockingly
-    prisma.user
+    // Upsert to Prisma DB and await persistence so logins & friends always read latest name/avatar
+    const persistedUser = await prisma.user
       .upsert({
         where: { email },
         update: {
-          name: formatted.name,
-          handle: formatted.handle,
-          avatarUrl: formatted.avatarUrl,
-          streakDays: formatted.streakDays,
-          reclaimedToday: formatted.reclaimedToday,
-          loopsBrokenToday: formatted.loopsBrokenToday,
-          reelsAvoidedToday: formatted.reelsAvoidedToday,
-          completedPausesToday: formatted.completedPausesToday,
-          lastActiveDate: formatted.lastActiveDate || todayDate,
-          spiritualMantra: formatted.spiritualMantra,
-          spiritualSeason: formatted.spiritualSeason,
-          soulPresenceState: formatted.soulPresenceState,
-          soulAura: formatted.soulAura,
-          sacredBellSound: formatted.sacredBellSound,
-          dailyStillnessGoalMinutes: formatted.dailyStillnessGoalMinutes,
-          bonsaiVitality: formatted.bonsaiVitality,
-          bonsaiStage: formatted.bonsaiStage,
+          name: provisionalFormatted.name,
+          ...(existingHandle ? {} : { handle: provisionalFormatted.handle }),
+          avatarUrl: provisionalFormatted.avatarUrl,
+          streakDays: provisionalFormatted.streakDays,
+          reclaimedToday: provisionalFormatted.reclaimedToday,
+          loopsBrokenToday: provisionalFormatted.loopsBrokenToday,
+          reelsAvoidedToday: provisionalFormatted.reelsAvoidedToday,
+          completedPausesToday: provisionalFormatted.completedPausesToday,
+          lastActiveDate: provisionalFormatted.lastActiveDate || todayDate,
+          spiritualMantra: provisionalFormatted.spiritualMantra,
+          spiritualSeason: provisionalFormatted.spiritualSeason,
+          soulPresenceState: provisionalFormatted.soulPresenceState,
+          soulAura: provisionalFormatted.soulAura,
+          sacredBellSound: provisionalFormatted.sacredBellSound,
+          dailyStillnessGoalMinutes: provisionalFormatted.dailyStillnessGoalMinutes,
+          bonsaiVitality: provisionalFormatted.bonsaiVitality,
+          bonsaiStage: provisionalFormatted.bonsaiStage,
         },
         create: {
           email,
-          name: formatted.name,
-          handle: formatted.handle,
-          avatarUrl: formatted.avatarUrl,
-          streakDays: formatted.streakDays,
-          reclaimedToday: formatted.reclaimedToday,
-          loopsBrokenToday: formatted.loopsBrokenToday,
-          reelsAvoidedToday: formatted.reelsAvoidedToday,
-          completedPausesToday: formatted.completedPausesToday,
-          lastActiveDate: formatted.lastActiveDate || todayDate,
-          spiritualMantra: formatted.spiritualMantra,
-          spiritualSeason: formatted.spiritualSeason,
-          soulPresenceState: formatted.soulPresenceState,
-          soulAura: formatted.soulAura,
-          sacredBellSound: formatted.sacredBellSound,
-          dailyStillnessGoalMinutes: formatted.dailyStillnessGoalMinutes,
-          bonsaiVitality: formatted.bonsaiVitality,
-          bonsaiStage: formatted.bonsaiStage,
+          name: provisionalFormatted.name,
+          handle: provisionalFormatted.handle,
+          avatarUrl: provisionalFormatted.avatarUrl,
+          streakDays: provisionalFormatted.streakDays,
+          reclaimedToday: provisionalFormatted.reclaimedToday,
+          loopsBrokenToday: provisionalFormatted.loopsBrokenToday,
+          reelsAvoidedToday: provisionalFormatted.reelsAvoidedToday,
+          completedPausesToday: provisionalFormatted.completedPausesToday,
+          lastActiveDate: provisionalFormatted.lastActiveDate || todayDate,
+          spiritualMantra: provisionalFormatted.spiritualMantra,
+          spiritualSeason: provisionalFormatted.spiritualSeason,
+          soulPresenceState: provisionalFormatted.soulPresenceState,
+          soulAura: provisionalFormatted.soulAura,
+          sacredBellSound: provisionalFormatted.sacredBellSound,
+          dailyStillnessGoalMinutes: provisionalFormatted.dailyStillnessGoalMinutes,
+          bonsaiVitality: provisionalFormatted.bonsaiVitality,
+          bonsaiStage: provisionalFormatted.bonsaiStage,
         },
       })
       .catch((err) => {
         console.warn('DB upsert profile notice:', err?.message);
+        return null;
       });
+
+    const formatted = persistedUser
+      ? formatUserProfile({ ...updatedData, ...persistedUser })
+      : provisionalFormatted;
+
+    // Save to in-memory map
+    inMemoryProfiles.set(email, formatted);
+    inMemoryProfiles.set(formatted.handle, formatted);
+    inMemoryProfiles.set(formatted.handle.toLowerCase(), formatted);
+    if (formatted.id) inMemoryProfiles.set(formatted.id, formatted);
+
+    // Sync updated name & avatar into cached friendship records so friends see updates immediately
+    const targetHandleLower = (formatted.handle || '').toLowerCase();
+    const targetEmailLower = email.toLowerCase();
+    for (const [fKey, mem] of inMemoryFriendships.entries()) {
+      let changed = false;
+      if (
+        mem.requesterId === formatted.id ||
+        mem.requesterHandle?.toLowerCase() === targetHandleLower ||
+        mem.requesterHandle?.toLowerCase() === targetEmailLower
+      ) {
+        mem.requesterName = formatted.name;
+        if (formatted.avatarUrl !== undefined) {
+          mem.requesterAvatarUrl = formatted.avatarUrl || undefined;
+        }
+        changed = true;
+      }
+      if (
+        mem.receiverId === formatted.id ||
+        mem.receiverHandle?.toLowerCase() === targetHandleLower ||
+        mem.receiverHandle?.toLowerCase() === targetEmailLower
+      ) {
+        mem.receiverName = formatted.name;
+        if (formatted.avatarUrl !== undefined) {
+          mem.receiverAvatarUrl = formatted.avatarUrl || undefined;
+        }
+        changed = true;
+      }
+      if (changed) {
+        inMemoryFriendships.set(fKey, mem);
+      }
+    }
 
     // Real-time broadcast to socket clients
     if (io) {
