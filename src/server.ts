@@ -60,6 +60,25 @@ app.use('/api/friends', friendsRoutes);
 // Serve static assets from public/ (including logo.png and instaloop-release.apk)
 app.use(express.static(path.join(__dirname, '../public')));
 
+// Android App Links verification for Google Play Console Deep Links (/invite)
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  return res.status(200).json([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'com.instaloop.app',
+        sha256_cert_fingerprints: [
+          'E3:FB:30:3E:DA:05:AC:1F:C0:03:FE:77:42:B4:4B:0F:99:34:9E:1E:EF:04:BE:04:E1:44:17:31:A7:E0:F9:D8',
+          'F7:4B:1D:DC:A9:2E:F7:F5:EA:FF:89:7B:8D:4F:81:CC:46:85:74:C7:86:9A:1E:18:CC:34:06:DE:E6:CC:D2:C3',
+          'BF:3D:2F:DE:0A:CC:09:4D:56:31:3F:BF:7B:62:6E:A1:F7:50:ED:44:A5:09:D2:06:0A:2E:84:8C:89:BE:BD:FF',
+        ],
+      },
+    },
+  ]);
+});
+
 // Explicit Logo Route
 app.get('/logo.png', (req, res) => {
   const logoPath = path.join(__dirname, '../public/logo.png');
