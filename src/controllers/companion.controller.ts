@@ -11,6 +11,34 @@ const withTimeout = <T>(promise: Promise<T>, ms = 2000): Promise<T> => {
   ]);
 };
 
+const SUPPORTED_LOCALE_NAMES: Record<string, string> = {
+  en: 'English',
+  ar: 'Arabic',
+  fr: 'French',
+  de: 'German',
+  id: 'Indonesian',
+  it: 'Italian',
+  ko: 'Korean',
+  pl: 'Polish',
+  pt: 'Portuguese',
+  es: 'Spanish',
+  hi: 'Hindi (Devanagari script)',
+  th: 'Thai',
+  tr: 'Turkish',
+  vi: 'Vietnamese',
+};
+
+const resolveLocale = (req: Request): { code: string; languageName: string } => {
+  const raw =
+    (req.body?.locale as string | undefined) ||
+    (req.query?.locale as string | undefined) ||
+    (req.headers['x-app-locale'] as string | undefined) ||
+    'en';
+  const normalized = String(raw).trim().toLowerCase().split(/[-_]/)[0];
+  const code = SUPPORTED_LOCALE_NAMES[normalized] ? normalized : 'en';
+  return { code, languageName: SUPPORTED_LOCALE_NAMES[code] };
+};
+
 const COMPANIONS = [
   {
     id: 'c1',
@@ -70,6 +98,7 @@ export const getCompanions = (req: Request, res: Response) => {
 
 export const getCompanionBreathingPrompt = async (req: Request, res: Response) => {
   const { companionId, companionName, mood } = req.body;
+  const { code: localeCode, languageName } = resolveLocale(req);
 
   const companion = COMPANIONS.find(
     (c) => c.id === companionId || c.name.toLowerCase() === (companionName || '').toLowerCase()
@@ -86,6 +115,7 @@ export const getCompanionBreathingPrompt = async (req: Request, res: Response) =
 an anti-scroll social network.
 Philosophy: ${companion.promptPhilosophy}
 User state: ${mood || 'scrolling aimlessly on phone'}.
+Respond ONLY in natural, warm ${languageName} (locale code: ${localeCode}).
 Respond with exactly TWO short, grounding sentences guiding them through a calm breathing pause.
 No hashtags, no emojis, no hype, just pure stillness.`;
 
@@ -159,6 +189,7 @@ No hashtags, no emojis, no hype, just pure stillness.`;
 export const getDailyCompanionPause = async (req: Request, res: Response) => {
   try {
     const { companionName, userId, aiGift } = req.body;
+    const { code: localeCode, languageName } = resolveLocale(req);
     if (aiGift === false || req.query.aiGift === 'false' || req.headers['x-ai-gift'] === 'false') {
       return res.status(200).json({ message: 'Daily AI gift disabled by user preference' });
     }
@@ -193,11 +224,12 @@ Philosophy: ${companion.promptPhilosophy}
 Write a DRAMATIC, POETIC, and DEEPLY MOVING pause message sent to the user's inbox today to rescue them from the infinite feed and digital exhaustion.
 Speak with high dramatic gravitas, deep empathy, and stoic/somatic presence.
 Demand they pause their scroll and reclaim their human attention right now.
+IMPORTANT: Write both "title" and "note" natively and fluently in ${languageName} (locale code: ${localeCode}). Keep one fitting leading emoji on "title".
 
 Respond ONLY with valid JSON in this exact format:
 {
-  "title": "Dramatic Title with emoji (max 6 words, e.g. ⚡ A Crack in the Algorithmic Mirror)",
-  "note": "A moving 2-3 sentence dramatic intercession (max 45 words)",
+  "title": "Dramatic Title with leading emoji in ${languageName} (max 6 words)",
+  "note": "A moving 2-3 sentence dramatic intercession in ${languageName} (max 45 words)",
   "durationSeconds": 15
 }`;
 
