@@ -13,8 +13,6 @@ import friendsRoutes from './routes/friends.routes';
 import { serveInvitePage } from './controllers/friends.controller';
 import { servePrivacyPolicy } from './controllers/privacy.controller';
 import { setupPauseSockets } from './sockets/pause.socket';
-import { purgeExpiredMessages } from './controllers/inbox.controller';
-import prisma from './config/db';
 
 dotenv.config();
 
@@ -128,20 +126,6 @@ server.listen(PORT, async () => {
   console.log(`🔗 Health check: http://localhost:${PORT}/health`);
   console.log(`📱 Connect physical phones on Wi-Fi: http://192.168.1.8:${PORT}`);
   console.log(`📡 WebSocket ready for real-time presence & pauses`);
-  
-  // Test database connection non-blockingly
-  try {
-    await prisma.$connect();
-    console.log(`🗄️  Prisma Database connected successfully!`);
-  } catch (err: any) {
-    console.log(`⚠️  Database offline or pending: using resilient mindful in-memory state`);
-  }
-
-  // Auto-delete / expire inbox messages older than 15 days (while keeping streaks intact)
-  await purgeExpiredMessages();
-  setInterval(() => {
-    purgeExpiredMessages();
-  }, 24 * 60 * 60 * 1000);
-  
+  console.log(`🗄️  Prisma lazy DB mode enabled (wakes Neon only on DB API requests)`);
   console.log(`=================================================`);
 });

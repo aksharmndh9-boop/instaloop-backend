@@ -122,20 +122,27 @@ export async function resolveUser(
  * All messages (AI and human) expire after 48 hours and get auto-deleted.
  * User stillness streaks (streakDays) and friends list remain 100% intact.
  */
+let lastDbPurgeAtMs = 0;
+const DB_PURGE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
 export const purgeExpiredMessages = async () => {
   try {
     const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    const nowMs = Date.now();
 
-    // 1. Delete expired records from Prisma DB (older than 48 hours)
-    await prisma.pauseMessage
-      .deleteMany({
-        where: {
-          createdAt: {
-            lt: fortyEightHoursAgo,
+    // 1. Throttle DB cleanup writes so repeated inbox reads don't keep Neon compute awake unnecessarily
+    if (nowMs - lastDbPurgeAtMs >= DB_PURGE_COOLDOWN_MS) {
+      lastDbPurgeAtMs = nowMs;
+      await prisma.pauseMessage
+        .deleteMany({
+          where: {
+            createdAt: {
+              lt: fortyEightHoursAgo,
+            },
           },
-        },
-      })
-      .catch(() => null);
+        })
+        .catch(() => null);
+    }
 
     // 2. Filter in-memory messages older than 48 hours
     inMemoryMessages = inMemoryMessages.filter((m: any) => {
