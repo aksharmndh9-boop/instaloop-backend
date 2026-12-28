@@ -60,6 +60,7 @@ function emitRoomUpdate(event: string, room: FocusRoomState, extra: Record<strin
   };
   io.to(`focus_room_${room.code}`).emit(event, payload);
   for (const p of room.participants) {
+    if (p.status === 'left_early') continue;
     if (p.handle) {
       io.to(p.handle.toLowerCase()).emit(event, payload);
       io.to(p.handle.replace('@', '').toLowerCase()).emit(event, payload);
