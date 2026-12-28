@@ -10,6 +10,7 @@ import inboxRoutes from './routes/inbox.routes';
 import companionRoutes from './routes/companion.routes';
 import rhythmRoutes from './routes/rhythm.routes';
 import friendsRoutes from './routes/friends.routes';
+import focusRoomRoutes from './routes/focusRoom.routes';
 import { serveInvitePage } from './controllers/friends.controller';
 import { servePrivacyPolicy } from './controllers/privacy.controller';
 import { setupPauseSockets } from './sockets/pause.socket';
@@ -54,6 +55,7 @@ app.use('/api/inbox', inboxRoutes);
 app.use('/api/companions', companionRoutes);
 app.use('/api/rhythm', rhythmRoutes);
 app.use('/api/friends', friendsRoutes);
+app.use('/api/focus-rooms', focusRoomRoutes);
 
 // Serve static assets from public/ (including logo.png and instaloop-release.apk)
 app.use(express.static(path.join(__dirname, '../public')));

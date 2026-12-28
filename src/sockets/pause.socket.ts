@@ -39,6 +39,19 @@ export const setupPauseSockets = (io: Server) => {
       console.log(`User gracefully stepped away from pause: ${data.messageId}`);
     });
 
+    // Co-Op Focus Room subscriptions
+    socket.on('join_focus_room', (roomCode: string) => {
+      if (!roomCode) return;
+      const clean = String(roomCode).trim();
+      socket.join(`focus_room_${clean}`);
+      console.log(`Socket ${socket.id} joined focus_room_${clean}`);
+    });
+
+    socket.on('leave_focus_room_channel', (roomCode: string) => {
+      if (!roomCode) return;
+      socket.leave(`focus_room_${String(roomCode).trim()}`);
+    });
+
     socket.on('disconnect', () => {
       console.log(`Presence disconnected: ${socket.id}`);
       broadcastLiveSyncCount();

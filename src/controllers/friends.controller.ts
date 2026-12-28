@@ -558,6 +558,9 @@ export const getFriendsList = async (req: Request, res: Response) => {
             lastPauseTime: 'Recently',
             defaultSeconds: 15,
             syncStreakDays: otherUser.streakDays ?? 1,
+            reclaimedTodaySeconds: otherUser.reclaimedToday ?? 0,
+            loopsBrokenToday: otherUser.loopsBrokenToday ?? 0,
+            bonsaiVitality: otherUser.bonsaiVitality ?? 50,
             pactActiveToday: true,
           });
         }
@@ -922,8 +925,9 @@ export const serveInvitePage = async (req: Request, res: Response) => {
     const hasCustomAvatar = rawAvatar.length > 0 && !rawAvatar.includes('photo-1534528741775');
     const avatarUrl = hasCustomAvatar ? rawAvatar : '';
 
-    const appDeepLink = `instaloop://invite?from=${encodeURIComponent(cleanHandle)}`;
-    const downloadApkLink = `/download/apk?ref=${encodeURIComponent(cleanHandle)}`;
+    const roomParam = req.query.room ? `&room=${encodeURIComponent(String(req.query.room))}` : '';
+    const appDeepLink = `instaloop://invite?from=${encodeURIComponent(cleanHandle)}${roomParam}`;
+    const downloadApkLink = `/download/apk?ref=${encodeURIComponent(cleanHandle)}${roomParam}`;
 
     const html = `<!DOCTYPE html>
 <html lang="en">
